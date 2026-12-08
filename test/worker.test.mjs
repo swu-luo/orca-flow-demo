@@ -90,3 +90,56 @@ test('reports unsupported routes and methods', () => {
   assert.equal(get('/absent').status, 404);
   assert.equal(get('/', 'POST').status, 405);
 });
+
+const homePage = (bindings = env) => apiRequest('/', bindings);
+const revisionOf = html => {
+  const match = html.match(/<code id="revision">([^<]*)<\/code>/);
+  assert.ok(match, 'the home page must render one #revision element');
+  return match[1];
+};
+
+test('the home page renders the seven-character short commit from the binding', async () => {
+  assert.equal(revisionOf(await homePage().text()), env.BUILD_SHA.slice(0, 7));
+  const other = 'abcdef0123'.repeat(4);
+  assert.equal(revisionOf(await homePage({ ...env, BUILD_SHA: other }).text()), other.slice(0, 7));
+});
+
+test('the short commit is rendered without surrounding whitespace', async () => {
+  const rendered = revisionOf(await homePage().text());
+  assert.equal(rendered, rendered.trim());
+});
+
+test('the home page keeps the health link and offers the version endpoint', async () => {
+  const html = await homePage().text();
+  assert.match(html, /<a href="\/healthz">查看服务状态<\/a>/);
+  assert.match(html, /<a href="\/version">查看完整版本信息<\/a>/);
+  assert.match(html, /<nav class="links" aria-label="接口链接">/);
+});
+
+test('an invalid build SHA degrades the home page instead of failing it', async () => {
+  for (const sha of [undefined, '', 'a'.repeat(7), 'a'.repeat(41), 'Z'.repeat(40), '<script>']) {
+    const response = homePage({ ...env, BUILD_SHA: sha });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const html = await response.text();
+    assert.equal(revisionOf(html), 'unknown');
+    assert.match(html, /提交号缺失或格式异常/);
+    assert.doesNotMatch(html, /<script>/);
+  }
+});
+
+test('an unavailable Worker version leaves the home page revision intact', async () => {
+  for (const metadata of [undefined, null, {}, { id: '' }, { id: '   ' }]) {
+    const html = await homePage({ ...env, CF_VERSION_METADATA: metadata }).text();
+    assert.equal(revisionOf(html), env.BUILD_SHA.slice(0, 7));
+    assert.doesNotMatch(html, /提交号缺失或格式异常/);
+  }
+});
+
+test('missing bindings still serve the home page with the placeholder', async () => {
+  for (const bindings of [{}, undefined]) {
+    const response = apiRequest('/', bindings);
+    assert.equal(response.status, 200);
+    assert.equal(revisionOf(await response.text()), 'unknown');
+  }
+});
