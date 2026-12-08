@@ -9,10 +9,25 @@ export default {
     const { pathname } = new URL(request.url);
     const headers = { 'cache-control': 'no-store' };
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } });
-    if (pathname === '/healthz') {
-      return Response.json({ service: 'orca-flow-demo', commit: env.BUILD_SHA, workerVersion: env.CF_VERSION_METADATA.id }, { headers });
+    if (pathname === '/version' || pathname === '/healthz') {
+      const version = versionInfo(env);
+      const body = pathname === '/healthz' ? { service: 'orca-flow-demo', ...version } : version;
+      return Response.json(body, { status: version.error ? 503 : 200, headers });
     }
     if (pathname === '/') return new Response(page, { headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
     return new Response('Not found', { status: 404, headers });
   }
 };
+
+function readBuildSha(env) {
+  const sha = env?.BUILD_SHA;
+  return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+function versionInfo(env) {
+  const commit = readBuildSha(env);
+  if (!commit) return { error: 'invalid_build_sha' };
+  const workerVersion = env.CF_VERSION_METADATA?.id;
+  if (typeof workerVersion !== 'string' || !workerVersion.trim()) return { error: 'unavailable_worker_version' };
+  return { commit, workerVersion };
+}
